@@ -1,0 +1,67 @@
+name: Build PocketCompiler
+on:
+  push:
+    paths:
+      - 'pkl_compiler_code*.txt'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Run code file
+      run: |
+        F=$(ls pkl_compiler_code*.txt | sort -V | tail -1)
+        echo "Using $F"
+        mkdir work
+        sed 's/\r$//' "$F" > work/build.sh
+        cd work
+        bash build.sh
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - uses: android-actions/setup-android@v3
+      with:
+        packages: platform-tools platforms;android-35 build-tools;35.0.0
+    - uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: '8.9'
+    - name: Build APK
+      run: gradle assembleDebug --no-daemon
+      working-directory: work
+    - name: Sign APK
+      run: |
+        mkdir -p ~/.android
+        keytool -genkey -v \
+          -keystore ~/.android/pocketlang.keystore \
+          -storetype PKCS12 \
+          -storepass pocketlang -alias pocketlangkey \
+          -keypass pocketlang -keyalg RSA -keysize 2048 \
+          -validity 10000 \
+          -dname "CN=PocketLang,O=PocketCompiler,C=IN" 2>/dev/null || true
+        $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
+          --ks ~/.android/pocketlang.keystore \
+          --ks-pass pass:pocketlang \
+          --key-pass pass:pocketlang \
+          --ks-key-alias pocketlangkey \
+          --out app/build/outputs/apk/debug/PocketCompiler_v55_signed.apk \
+          app/build/outputs/apk/debug/app-debug.apk
+        $ANDROID_HOME/build-tools/35.0.0/apksigner verify \
+          app/build/outputs/apk/debug/PocketCompiler_v55_signed.apk \
+          && echo "APK verified OK!"
+        mkdir -p /tmp/ks_out
+        base64 ~/.android/pocketlang.keystore > /tmp/ks_out/keystore.txt
+      working-directory: work
+    - name: Upload PocketCompiler APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: PocketCompiler-v55-signed
+        path: |
+          work/app/build/outputs/apk/debug/PocketCompiler_v55_signed.apk
+    - name: Upload keystore
+      uses: actions/upload-artifact@v4
+      with:
+        name: keystore-for-APKSigner
+        path: |
+          /tmp/ks_out/keystore.txt
